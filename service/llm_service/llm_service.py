@@ -2,18 +2,19 @@ from google import genai
 from google.genai import types
 from pypdf import PdfReader
 
+from config import app_settings
 from service.llm_service.llm_tools_service import llm_tools_service
 
 
 class LLMService:
-    def __init__(self, llm_client):
+    def __init__(self):
         self.system_prompt = ""
         self.summary = ""
         self.resume = ""
         self.name = "MD. Sheersho Mueez"
         self.read_files()
         self.get_system_prompt()
-        self.llm_client = llm_client
+        # self.llm_client = llm_client
         self.tools = types.Tool(function_declarations=llm_tools_service.tools)
         self.config = types.GenerateContentConfig(tools=[self.tools])
     def read_files(self):
@@ -39,30 +40,39 @@ class LLMService:
         self.system_prompt += f"\n\n## Summary:\n{self.summary}\n\n## LinkedIn Profile:\n{self.resume}\n\n"
         self.system_prompt += f"With this context, please chat with the user, always staying in character as {self.name}."
 
-    def chat(self, message, history):
-        messages = [{"role": "system", "content": self.system_prompt}] + history + [{"role": "user", "content": message}]
+    def chat(self, message, history, session_id="default"):
+        # messages = [{"role": "system", "content": self.system_prompt}] + history + [{"role": "user", "content": message}]
+        messages = [
+            types.Content(role="model", parts=[types.Part(text=self.system_prompt)])
+
+        ]
+        messages += history
+        messages.append(types.Content(role="user", parts=[types.Part(text=message)]))
         done = False
+        response = None
         while not done:
 
             # This is the call to the LLM - see that we pass in the tools json
 
             # response = openai.chat.completions.create(model="gpt-4o-mini", messages=messages, tools=llm_tools_service.tools)
-            client = genai.Client()
+            client = genai.Client(api_key=app_settings.gemini_api_key)
             response = client.models.generate_content(
                 model="gemini-2.5-flash",
                 contents=messages,
                 config=self.config,
             )
-            finish_reason = response.choices[0].finish_reason
+            finish_reason = response.candidates[0].content.parts[0]
 
             # If the LLM wants to call a tool, we do that!
 
-            if finish_reason == "tool_calls":
-                message = response.choices[0].message
-                tool_calls = message.tool_calls
+            if finish_reason == "function_call":
+                message = response.text
+                tool_calls = response.candidates[0].content.parts
+                # tool_calls[0].function_call.args
                 results = llm_tools_service.handle_tool_calls(tool_calls)
-                messages.append(message)
+                messages.append( types.Content(role="model", parts=[types.Part(text=message)]))
                 messages.extend(results)
             else:
                 done = True
-        return response.choices[0].message.content
+        return response.text if response else "Can not reply right now! sorry bro"
+        # return response.choices[0].message.content
